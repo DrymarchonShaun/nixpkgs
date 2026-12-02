@@ -2,85 +2,69 @@
   lib,
   python3Packages,
   fetchPypi,
-  onlykey-cli,
+  nix-update-script,
+  _experimental-update-script-combinators,
 }:
 
-let
-  bech32 =
-    with python3Packages;
-    buildPythonPackage rec {
-      pname = "bech32";
-      version = "1.2.0";
-      format = "setuptools";
-
-      src = fetchPypi {
-        inherit pname version;
-        sha256 = "sha256-fW24IUYDvXhx/PpsCCbvaLhbCr2Q+iHChanF4h0r2Jk=";
-      };
-    };
-
-  # onlykey requires a patched version of libagent
-  lib-agent =
-    with python3Packages;
-    libagent.overridePythonAttrs (old: rec {
-      version = "1.0.6";
-      src = fetchPypi {
-        inherit version;
-        pname = "lib-agent";
-        sha256 = "sha256-IrJizIHDIPHo4tVduUat7u31zHo3Nt8gcMOyUUqkNu0=";
-      };
-      propagatedBuildInputs = old.propagatedBuildInputs or [ ] ++ [
-        bech32
-        cryptography
-        cython
-        docutils
-        pycryptodome
-        pynacl
-        wheel
-      ];
-
-      # turn off testing because I can't get it to work
-      doCheck = false;
-      pythonImportsCheck = [ "libagent" ];
-
-      meta = old.meta // {
-        description = "Using OnlyKey as hardware SSH and GPG agent";
-        homepage = "https://github.com/trustcrypto/onlykey-agent/tree/ledger";
-        maintainers = with lib.maintainers; [ kalbasit ];
-      };
-    });
-in
-python3Packages.buildPythonApplication rec {
+python3Packages.buildPythonApplication (finalAttrs: {
   pname = "onlykey-agent";
-  version = "1.1.15";
-  format = "setuptools";
+  version = "1.1.17";
+  pyproject = true;
 
   src = fetchPypi {
-    inherit pname version;
-    hash = "sha256-SbGb7CjcD7cFPvASZtip56B4uxRiFKZBvbsf6sb8fds=";
+    inherit (finalAttrs) pname version;
+    hash = "sha256-aqaIryWdfd56IR1Uz8vLeV2QUK3CgNXjGqPMApn3+HQ=";
   };
 
-  propagatedBuildInputs = with python3Packages; [
-    lib-agent
-    onlykey-cli
-    setuptools
+  build-system = [ python3Packages.setuptools ];
+
+  # onlykey-agent requires a patched version of libagent
+  lib-agent = python3Packages.libagent.overridePythonAttrs (old: rec {
+    pname = "lib-agent";
+    version = "1.0.9";
+    src = fetchPypi {
+      pname = "lib_agent";
+      inherit version;
+      hash = "sha256-4CN6G+QiP60InrzUVM3tll7sGEkQNL8DoAW4XSXdJ/8=";
+    };
+
+    dependencies = old.dependencies ++ (with python3Packages; [ pycryptodome ]);
+
+    # the sdist has no tests
+    doCheck = false;
+    pythonImportsCheck = [ "libagent" ];
+
+    meta = old.meta // {
+      description = "Using OnlyKey as hardware SSH and GPG agent";
+      homepage = "https://github.com/trustcrypto/onlykey-agent/tree/ledger";
+      maintainers = with lib.maintainers; [ kalbasit ];
+    };
+  });
+
+  dependencies = [
+    finalAttrs.lib-agent
+    python3Packages.onlykey
   ];
 
-  # move the python library into the sitePackages.
+  # upstream installs onlykey_agent.py via `scripts=`, but the console scripts import it as a module
   postInstall = ''
     mkdir $out/${python3Packages.python.sitePackages}/onlykey_agent
     mv $out/bin/onlykey_agent.py $out/${python3Packages.python.sitePackages}/onlykey_agent/__init__.py
     chmod a-x $out/${python3Packages.python.sitePackages}/onlykey_agent/__init__.py
   '';
 
-  # no tests
-  doCheck = false;
   pythonImportsCheck = [ "onlykey_agent" ];
 
+  passthru.updateScript = _experimental-update-script-combinators.sequence [
+    (nix-update-script { })
+    (nix-update-script { attrPath = "onlykey-agent.lib-agent"; })
+  ];
+
   meta = {
-    description = "Middleware that lets you use OnlyKey as a hardware SSH/GPG device";
-    homepage = "https://github.com/trustcrypto/onlykey-agent";
     license = lib.licenses.lgpl3Only;
     maintainers = with lib.maintainers; [ kalbasit ];
+    description = "Using OnlyKey as hardware SSH/GPG agent";
+    homepage = "https://github.com/trustcrypto/onlykey-agent";
+    mainProgram = "onlykey-agent";
   };
-}
+})
